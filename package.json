@@ -14,7 +14,11 @@
     "lint": "turbo run lint",
     "check-types": "turbo run check-types",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
-    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md}\""
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "db:seed": "npm --prefix packages/database run db:seed",
+    "db:seed:cms": "npm --prefix packages/database run db:seed:cms",
+    "db:seed:products": "npm --prefix packages/database run db:seed:products",
+    "db:seed:prod": "npm --prefix packages/database run db:seed:prod"
   },
   "devDependencies": {
     "prettier": "3.9.6",
