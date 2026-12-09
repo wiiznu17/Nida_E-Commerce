@@ -209,8 +209,8 @@ export function DashboardExportModal({
           <button
             type="button"
             onClick={handleDownload}
-            disabled={isDownloading}
-            className="w-full sm:w-auto px-5 py-2 bg-brand-brown hover:bg-brand-amber text-white text-xs font-black uppercase tracking-wider transition-colors inline-flex items-center justify-center space-x-1.5 cursor-pointer shadow-xs disabled:opacity-50 text-center"
+            disabled
+            className="w-full sm:w-auto px-5 py-2 bg-stone-200 text-stone-400 text-xs font-black uppercase tracking-wider inline-flex items-center justify-center space-x-1.5 cursor-not-allowed text-center"
           >
             <Download size={14} className="shrink-0" />
             <span>

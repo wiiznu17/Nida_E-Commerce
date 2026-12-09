@@ -80,10 +80,10 @@ export default function AdminDashboard() {
       actionButton={
         <button
           type="button"
-          onClick={() => setIsExportOpen(true)}
-          className="border border-brand-border bg-white hover:bg-brand-cream text-brand-brown px-3.5 py-2 text-xs font-black uppercase tracking-wider transition-colors inline-flex items-center space-x-1.5 shadow-2xs cursor-pointer"
+          disabled
+          className="border border-stone-200 bg-stone-100 text-stone-400 px-3.5 py-2 text-xs font-black uppercase tracking-wider inline-flex items-center space-x-1.5 cursor-not-allowed"
         >
-          <Download size={14} className="text-brand-amber" />
+          <Download size={14} className="text-stone-400" />
           <span>{t('dashboard.exportBtn')}</span>
         </button>
       }

@@ -58,15 +58,23 @@ export function AnalyticsTopBar({
         <div className="flex items-center overflow-x-auto gap-1 border-b lg:border-b-0 border-gray-100 pb-2 lg:pb-0 scrollbar-none">
           {ANALYTICS_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
+            const isDisabled = tab.id === 'export';
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => onTabChange(tab.id)}
+                disabled={isDisabled}
+                onClick={() => {
+                  if (!isDisabled) {
+                    onTabChange(tab.id);
+                  }
+                }}
                 className={`px-3.5 py-1.5 text-xs font-medium rounded-xs whitespace-nowrap transition-colors select-none ${
-                  isActive
-                    ? 'bg-brand-brown text-white shadow-2xs'
-                    : 'text-stone-600 hover:text-brand-brown hover:bg-stone-50'
+                  isDisabled
+                    ? 'bg-stone-100 text-stone-400 cursor-not-allowed'
+                    : isActive
+                      ? 'bg-brand-brown text-white shadow-2xs'
+                      : 'text-stone-600 hover:text-brand-brown hover:bg-stone-50'
                 }`}
               >
                 {t(tab.labelKey)}

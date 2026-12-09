@@ -203,8 +203,8 @@ export function AnalyticsExportCenter() {
             <Button
               type="button"
               onClick={handleExportOrders}
-              disabled={isExportingOrders}
-              className="w-full sm:w-auto"
+              disabled
+              className="w-full sm:w-auto bg-stone-200 text-stone-500 border-stone-200 hover:bg-stone-200 cursor-not-allowed disabled:opacity-100"
             >
               <Download size={13} className="mr-1.5" />
               {isExportingOrders
@@ -247,8 +247,8 @@ export function AnalyticsExportCenter() {
             <Button
               type="button"
               onClick={handleExportProducts}
-              disabled={isExportingProducts}
-              className="w-full sm:w-auto"
+              disabled
+              className="w-full sm:w-auto bg-stone-200 text-stone-500 border-stone-200 hover:bg-stone-200 cursor-not-allowed disabled:opacity-100"
             >
               <Download size={13} className="mr-1.5" />
               {isExportingProducts
@@ -295,8 +295,8 @@ export function AnalyticsExportCenter() {
             <Button
               type="button"
               onClick={handleExportInventory}
-              disabled={isExportingInventory}
-              className="w-full sm:w-auto"
+              disabled
+              className="w-full sm:w-auto bg-stone-200 text-stone-500 border-stone-200 hover:bg-stone-200 cursor-not-allowed disabled:opacity-100"
             >
               <Download size={13} className="mr-1.5" />
               {isExportingInventory
@@ -359,8 +359,8 @@ export function AnalyticsExportCenter() {
             <Button
               type="button"
               onClick={handleExportAuditLogs}
-              disabled={isExportingAudit}
-              className="w-full sm:w-auto"
+              disabled
+              className="w-full sm:w-auto bg-stone-200 text-stone-500 border-stone-200 hover:bg-stone-200 cursor-not-allowed disabled:opacity-100"
             >
               <Download size={13} className="mr-1.5" />
               {isExportingAudit
