@@ -1220,7 +1220,10 @@ describe('CustomerOrdersService', () => {
         async (cb: (tx: unknown) => Promise<unknown>) =>
           cb({
             payment: { update: vi.fn() },
-            order: { update: vi.fn() },
+            order: {
+              update: vi.fn(),
+              updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
           }),
       );
       orderFindUnique.mockResolvedValueOnce(mockOrder); // in dispatchTaxInvoiceEmailNotification findUnique
@@ -1325,7 +1328,10 @@ describe('CustomerOrdersService', () => {
         async (cb: (tx: unknown) => Promise<unknown>) =>
           cb({
             payment: { update: vi.fn() },
-            order: { update: vi.fn() },
+            order: {
+              update: vi.fn(),
+              updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+            },
           }),
       );
       orderFindUnique.mockResolvedValueOnce(mockOrder); // in dispatchTaxInvoiceEmailNotification

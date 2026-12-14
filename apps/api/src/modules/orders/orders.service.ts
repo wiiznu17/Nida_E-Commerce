@@ -108,6 +108,7 @@ export class CustomerOrdersService {
       throw new BadRequestException('Order must contain at least one item');
     }
 
+    // check product & stock
     const variantIds = items.map((i) => i.variantId);
     const variants = await this.prisma.productVariant.findMany({
       where: { id: { in: variantIds } },
@@ -173,12 +174,13 @@ export class CustomerOrdersService {
       }
     }
 
+    // check price & build item snapshots
     const priceMismatches: PriceMismatchItem[] = [];
     let subtotal = 0;
     const computedItems = items.map((item) => {
       const v = variantMap.get(item.variantId)!;
       const unitPrice = Number(v.product.basePrice) + Number(v.priceAdjustment);
-
+      // collect mismatch price
       if (
         item.expectedPrice !== undefined &&
         item.expectedPrice !== null &&
@@ -245,6 +247,7 @@ export class CustomerOrdersService {
       });
     }
 
+    // check coupon & calculate discount
     let discountTotal = 0;
     let couponId: string | null = null;
     let normalizedCouponCode: string | null = null;
@@ -252,6 +255,7 @@ export class CustomerOrdersService {
 
     if (couponCode) {
       if (!effectiveUserId) {
+        // sign in for using coupon
         throw new BadRequestException(
           'Please sign in or create an account to use promotional coupons',
         );
@@ -321,6 +325,7 @@ export class CustomerOrdersService {
       discountTotal = Math.round(discountTotal * 100) / 100;
     }
 
+    // calculate shipping & total
     const originalShippingFee = STANDARD_SHIPPING_FEE;
     const isFreeShipping =
       subtotal >= FREE_SHIPPING_THRESHOLD || isCouponFreeShipping;
@@ -331,13 +336,16 @@ export class CustomerOrdersService {
       Math.round((subtotal - discountTotal + shippingFee) * 100) / 100,
     );
 
+    // generate order number
     const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
     const randomPart = Math.random().toString(36).substring(2, 6).toUpperCase();
     const orderNumber = `NIDA-${datePart}-${randomPart}`;
     const hasPreorderItems = computedItems.some((ci) => ci.isPreorder);
 
+    // save order, items, stock, coupon & payment atomically
     const createdOrder = await this.prisma.$transaction(
       async (tx) => {
+        // create order
         const order = await tx.order.create({
           data: {
             orderNumber,
@@ -363,6 +371,7 @@ export class CustomerOrdersService {
           },
         });
 
+        // create order items & deduct stock
         for (const ci of computedItems) {
           const itemDiscountShare =
             subtotal > 0
@@ -390,6 +399,7 @@ export class CustomerOrdersService {
             },
           });
 
+          // reserve pre-order quota or deduct stock
           if (ci.isPreorder) {
             if (ci.variant.inventoryItem) {
               if (ci.variant.preorderLimit && ci.variant.preorderLimit > 0) {
@@ -414,6 +424,7 @@ export class CustomerOrdersService {
               }
             }
           } else if (ci.variant.inventoryItem) {
+            // not pre-order and has inventory item
             const updateResult = await tx.inventoryItem.updateMany({
               where: {
                 id: ci.variant.inventoryItem.id,
@@ -447,6 +458,7 @@ export class CustomerOrdersService {
           }
         }
 
+        // redeem coupon
         if (couponId) {
           const couponDef = await tx.promotionCoupon.findUnique({
             where: { id: couponId },
@@ -503,6 +515,7 @@ export class CustomerOrdersService {
           });
         }
 
+        // create PromptPay QR via Omise
         const orderExpiresAt = new Date(
           Date.now() + ORDER_TIMEOUT_MS.STOREFRONT_UNPAID,
         );
@@ -528,6 +541,7 @@ export class CustomerOrdersService {
           }
         }
 
+        // create pending payment
         await tx.payment.create({
           data: {
             orderId: order.id,
@@ -551,12 +565,14 @@ export class CustomerOrdersService {
       },
     );
 
+    // schedule unpaid order timeout
     await this.orderLifecycleProducer.scheduleOrderTimeout(
       createdOrder.id,
       createdOrder.orderNumber,
       ORDER_TIMEOUT_MS.STOREFRONT_UNPAID,
     );
 
+    // send confirmation email
     const recipientEmail = customerEmail ?? null;
     if (recipientEmail) {
       this.mailerService
@@ -1270,6 +1286,11 @@ export class CustomerOrdersService {
       throw new NotFoundException(`Order #${orderNumber} not found`);
     }
 
+    if (order.status !== OrderStatus.PENDING) {
+      const current = await this.getOrderByNumber(orderNumber, userId);
+      return { order: current };
+    }
+
     const chargeId = order.payment?.transactionReference;
     if (!chargeId || !chargeId.startsWith('chrg_')) {
       const current = await this.getOrderByNumber(orderNumber, userId);
@@ -1287,8 +1308,18 @@ export class CustomerOrdersService {
           ? OrderStatus.PREORDER_AWAITING_STOCK
           : OrderStatus.PAID;
 
+        let didTransition = false;
         let issuedTaxInvoice: ApiTaxInvoice | null = null;
         await this.prisma.$transaction(async (tx) => {
+          const transition = await tx.order.updateMany({
+            where: { id: order.id, status: OrderStatus.PENDING },
+            data: { status: nextStatus },
+          });
+          if (transition.count === 0) {
+            return;
+          }
+          didTransition = true;
+
           if (order.payment) {
             await tx.payment.update({
               where: { id: order.payment.id },
@@ -1303,11 +1334,6 @@ export class CustomerOrdersService {
             });
           }
 
-          await tx.order.update({
-            where: { id: order.id },
-            data: { status: nextStatus },
-          });
-
           if (this.taxInvoiceService) {
             issuedTaxInvoice =
               await this.taxInvoiceService.issueTaxInvoiceForOrder(
@@ -1317,13 +1343,15 @@ export class CustomerOrdersService {
           }
         });
 
-        await this.orderLifecycleProducer.cancelOrderTimeout(order.id);
+        if (didTransition) {
+          await this.orderLifecycleProducer.cancelOrderTimeout(order.id);
 
-        if (issuedTaxInvoice) {
-          void this.dispatchTaxInvoiceEmailNotification(
-            order.id,
-            issuedTaxInvoice,
-          );
+          if (issuedTaxInvoice) {
+            void this.dispatchTaxInvoiceEmailNotification(
+              order.id,
+              issuedTaxInvoice,
+            );
+          }
         }
       } else if (charge.status === 'failed') {
         if (order.payment) {
@@ -1454,8 +1482,18 @@ export class CustomerOrdersService {
               ? OrderStatus.PREORDER_AWAITING_STOCK
               : OrderStatus.PAID;
 
+            let didTransition = false;
             let issuedTaxInvoice: ApiTaxInvoice | null = null;
             await this.prisma.$transaction(async (tx) => {
+              const transition = await tx.order.updateMany({
+                where: { id: order.id, status: OrderStatus.PENDING },
+                data: { status: nextStatus },
+              });
+              if (transition.count === 0) {
+                return;
+              }
+              didTransition = true;
+
               if (order.payment) {
                 await tx.payment.update({
                   where: { id: order.payment.id },
@@ -1466,11 +1504,6 @@ export class CustomerOrdersService {
                 });
               }
 
-              await tx.order.update({
-                where: { id: order.id },
-                data: { status: nextStatus },
-              });
-
               if (this.taxInvoiceService) {
                 issuedTaxInvoice =
                   await this.taxInvoiceService.issueTaxInvoiceForOrder(
@@ -1480,13 +1513,15 @@ export class CustomerOrdersService {
               }
             });
 
-            await this.orderLifecycleProducer.cancelOrderTimeout(order.id);
+            if (didTransition) {
+              await this.orderLifecycleProducer.cancelOrderTimeout(order.id);
 
-            if (issuedTaxInvoice) {
-              void this.dispatchTaxInvoiceEmailNotification(
-                order.id,
-                issuedTaxInvoice,
-              );
+              if (issuedTaxInvoice) {
+                void this.dispatchTaxInvoiceEmailNotification(
+                  order.id,
+                  issuedTaxInvoice,
+                );
+              }
             }
           } else if (status === 'failed' && order.payment) {
             const rawMeta =

@@ -31,6 +31,7 @@ describe('Order Lifecycle Status Coherence — Storefront Customer Domain', () =
       findMany: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
     };
     orderItem: { create: ReturnType<typeof vi.fn> };
     inventoryItem: {
@@ -125,6 +126,7 @@ describe('Order Lifecycle Status Coherence — Storefront Customer Domain', () =
         findMany: vi.fn(),
         create: vi.fn(),
         update: vi.fn(),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       orderItem: { create: vi.fn() },
       inventoryItem: {
@@ -768,8 +770,8 @@ describe('Order Lifecycle Status Coherence — Storefront Customer Domain', () =
           data: expect.objectContaining({ status: PaymentStatus.CAPTURED }),
         }),
       );
-      expect(prismaMock.order.update).toHaveBeenCalledWith({
-        where: { id: mockPendingOrder.id },
+      expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+        where: { id: mockPendingOrder.id, status: OrderStatus.PENDING },
         data: { status: OrderStatus.PAID },
       });
     });
@@ -792,7 +794,168 @@ describe('Order Lifecycle Status Coherence — Storefront Customer Domain', () =
         },
       });
 
-      expect(prismaMock.order.update).not.toHaveBeenCalled();
+      expect(prismaMock.order.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('skips payment update and timeout cancellation in handleOmiseWebhook when concurrent caller wins transition', async () => {
+      const mockPendingOrder = createMockOrderRecord({
+        orderNumber: 'NIDA-20261017-WH-RACE',
+        status: OrderStatus.PENDING,
+        hasPreorderItems: false,
+      });
+
+      prismaMock.order.findUnique.mockResolvedValue(mockPendingOrder);
+      prismaMock.order.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      const response = await service.handleOmiseWebhook({
+        key: 'charge.complete',
+        data: {
+          id: 'chrg_test_wh_race',
+          status: 'successful',
+          metadata: { orderNumber: 'NIDA-20261017-WH-RACE' },
+        },
+      });
+
+      expect(response.received).toBe(true);
+      expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+        where: { id: mockPendingOrder.id, status: OrderStatus.PENDING },
+        data: { status: OrderStatus.PAID },
+      });
+      expect(prismaMock.payment.update).not.toHaveBeenCalled();
+      expect(
+        orderLifecycleProducerMock.cancelOrderTimeout,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('returns early in syncOmiseChargeStatus without calling Omise or mutating DB when order is no longer PENDING', async () => {
+      const mockShippedOrder = createMockOrderRecord({
+        orderNumber: 'NIDA-20261017-SHIPPED',
+        status: OrderStatus.SHIPPED,
+        payment: {
+          id: 'pay-shipped',
+          paymentMethod: PaymentMethod.CREDIT_CARD,
+          status: PaymentStatus.CAPTURED,
+          transactionReference: 'chrg_test_shipped',
+        },
+      });
+
+      prismaMock.order.findUnique
+        .mockResolvedValueOnce(mockShippedOrder)
+        .mockResolvedValueOnce(mockShippedOrder);
+
+      const result = await service.syncOmiseChargeStatus(
+        'NIDA-20261017-SHIPPED',
+        'usr-1',
+      );
+
+      expect(result.order.status).toBe(OrderStatus.SHIPPED);
+      expect(omiseMock.getCharge).not.toHaveBeenCalled();
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.order.updateMany).not.toHaveBeenCalled();
+      expect(prismaMock.payment.update).not.toHaveBeenCalled();
+    });
+
+    it('transitions PENDING order to PAID atomically via syncOmiseChargeStatus when Omise reports paid', async () => {
+      const mockPendingOrder = createMockOrderRecord({
+        orderNumber: 'NIDA-20261017-SYNC-OK',
+        status: OrderStatus.PENDING,
+        hasPreorderItems: false,
+        payment: {
+          id: 'pay-sync-ok',
+          paymentMethod: PaymentMethod.CREDIT_CARD,
+          amount: 2500,
+          currency: 'THB',
+          status: PaymentStatus.PENDING,
+          transactionReference: 'chrg_test_sync_ok',
+          rawWebhookPayload: {},
+        },
+      });
+      const mockPaidOrder = {
+        ...mockPendingOrder,
+        status: OrderStatus.PAID,
+        payment: {
+          ...mockPendingOrder.payment,
+          status: PaymentStatus.CAPTURED,
+        },
+      };
+
+      prismaMock.order.findUnique
+        .mockResolvedValueOnce(mockPendingOrder)
+        .mockResolvedValueOnce(mockPaidOrder);
+      omiseMock.getCharge.mockResolvedValueOnce({
+        id: 'chrg_test_sync_ok',
+        status: 'successful',
+        paid: true,
+        failure_message: null,
+      });
+
+      const result = await service.syncOmiseChargeStatus(
+        'NIDA-20261017-SYNC-OK',
+        'usr-1',
+      );
+
+      expect(result.order.status).toBe(OrderStatus.PAID);
+      expect(result.chargeStatus).toBe('successful');
+      expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+        where: { id: mockPendingOrder.id, status: OrderStatus.PENDING },
+        data: { status: OrderStatus.PAID },
+      });
+      expect(prismaMock.payment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'pay-sync-ok' },
+          data: expect.objectContaining({ status: PaymentStatus.CAPTURED }),
+        }),
+      );
+      expect(
+        orderLifecycleProducerMock.cancelOrderTimeout,
+      ).toHaveBeenCalledWith(mockPendingOrder.id);
+    });
+
+    it('skips payment update and timeout cancellation in syncOmiseChargeStatus when concurrent webhook already settled the order', async () => {
+      const mockPendingOrder = createMockOrderRecord({
+        orderNumber: 'NIDA-20261017-SYNC-RACE',
+        status: OrderStatus.PENDING,
+        hasPreorderItems: false,
+        payment: {
+          id: 'pay-sync-race',
+          paymentMethod: PaymentMethod.PROMPTPAY,
+          amount: 2500,
+          currency: 'THB',
+          status: PaymentStatus.PENDING,
+          transactionReference: 'chrg_test_sync_race',
+          rawWebhookPayload: {},
+        },
+      });
+      const mockPaidOrder = {
+        ...mockPendingOrder,
+        status: OrderStatus.PAID,
+      };
+
+      prismaMock.order.findUnique
+        .mockResolvedValueOnce(mockPendingOrder)
+        .mockResolvedValueOnce(mockPaidOrder);
+      omiseMock.getCharge.mockResolvedValueOnce({
+        id: 'chrg_test_sync_race',
+        status: 'successful',
+        paid: true,
+        failure_message: null,
+      });
+      prismaMock.order.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      const result = await service.syncOmiseChargeStatus(
+        'NIDA-20261017-SYNC-RACE',
+        'usr-1',
+      );
+
+      expect(result.order.status).toBe(OrderStatus.PAID);
+      expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+        where: { id: mockPendingOrder.id, status: OrderStatus.PENDING },
+        data: { status: OrderStatus.PAID },
+      });
+      expect(prismaMock.payment.update).not.toHaveBeenCalled();
+      expect(
+        orderLifecycleProducerMock.cancelOrderTimeout,
+      ).not.toHaveBeenCalled();
     });
   });
 
